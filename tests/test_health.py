@@ -1,5 +1,6 @@
 """Tests for vault health checks."""
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,10 @@ def db(vault):
     d = Database(vault.db_path)
     d.init_schema()
     return d
+
+
+def _days_ago(days):
+    return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
 
 
 def _create_note(vault, db, title, note_type="concept", tags=None, source_ids=None,
@@ -118,9 +123,26 @@ class TestHealthChecks:
         assert "Old Note" in report.stale_notes
 
     def test_recent_note_not_stale(self, vault, db):
-        _create_note(vault, db, "Fresh Note", updated="2026-04-26", source_ids=["s1"])
+        _create_note(vault, db, "Fresh Note", updated=_days_ago(0), source_ids=["s1"])
         report = run_health_check(vault, db)
         assert "Fresh Note" not in report.stale_notes
+
+    def test_note_just_inside_threshold_not_stale(self, vault, db):
+        _create_note(vault, db, "Almost Old", updated=_days_ago(170), source_ids=["s1"])
+        report = run_health_check(vault, db)
+        assert "Almost Old" not in report.stale_notes
+
+    def test_note_past_threshold_is_stale(self, vault, db):
+        _create_note(vault, db, "Past Due", updated=_days_ago(200), source_ids=["s1"])
+        report = run_health_check(vault, db)
+        assert "Past Due" in report.stale_notes
+
+    def test_custom_stale_days(self, vault, db):
+        _create_note(vault, db, "Sixty Days", updated=_days_ago(60), source_ids=["s1"])
+        _create_note(vault, db, "Ten Days", updated=_days_ago(10), source_ids=["s1"])
+        report = run_health_check(vault, db, stale_days=30)
+        assert "Sixty Days" in report.stale_notes
+        assert "Ten Days" not in report.stale_notes
 
     def test_detect_missing_provenance(self, vault, db):
         _create_note(vault, db, "No Source", source_ids=[])
